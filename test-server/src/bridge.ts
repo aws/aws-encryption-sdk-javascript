@@ -18,6 +18,7 @@ import {
   buildEncrypt,
   CommitmentPolicy,
   getKmsClient,
+  getLocalCryptographicMaterialsCache,
   KeyringNode,
   KmsHierarchicalKeyRingNode,
   KmsKeyringNode,
@@ -30,8 +31,6 @@ import {
   RawRsaKeyringNode,
   WrappingSuiteIdentifier,
 } from '@aws-crypto/client-node'
-/* Not exported from the package index: builds a cache with a clock the test server controls. */
-import { localCryptographicMaterialsCache } from '@aws-crypto/cache-material/build/main/src/local_cryptographic_materials_cache'
 import { constants } from 'crypto'
 import { Readable } from 'stream'
 import { ClientError, ServerError } from './errors'
@@ -86,16 +85,12 @@ class CountingMaterialsManager implements NodeMaterialsManager {
   }
 }
 
-/* Test-only state for one client: call counts, and the clock its caches use.
- * The clock is the system time plus `clockOffsetMilliseconds`, which AdvanceClock moves forward.
- */
+/* Test-only state for one client: how many times its caching CMMs called their underlying CMMs. */
 export class Instrumentation {
   readonly counts: CallCounts = {
     getEncryptionMaterials: 0,
     decryptMaterials: 0,
   }
-  clockOffsetMilliseconds = 0
-  readonly clock = () => Date.now() + this.clockOffsetMilliseconds
 }
 
 export interface OperationResult {
@@ -319,11 +314,7 @@ function buildCmm(
           buildCmm(cfg.underlyingCMM, instrumentation),
           instrumentation.counts
         ),
-        cache: localCryptographicMaterialsCache(
-          100,
-          60 * 1000,
-          instrumentation.clock
-        ),
+        cache: getLocalCryptographicMaterialsCache(100),
         maxAge: cfg.cacheLimitTtlSeconds * 1000,
         partition: cfg.partitionId,
         maxBytesEncrypted: cfg.limitBytes,
