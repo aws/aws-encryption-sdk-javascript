@@ -1,0 +1,139 @@
+# Mutation testing of the AWS KMS keyring with the kms-keyring module's own tests.
+# A mutant is a small change to the keyring, such as `<` turned into `<=`.
+# StrykerJS runs the tests with each mutant on (modules/kms-keyring/stryker.config.json).
+#
+# A pull request keeps only the mutants on the lines it changes,
+# and the job fails if one of them survives or no test runs its line.
+# A push to master or the daily run keeps every mutant and only reports.
+# Uploads mutation-results-esdk-javascript-aws-kms-keyring for the commons dashboard's Mutation testing page.
+
+name: Mutation testing (AWS KMS keyring)
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "00 15 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kms-keyring:
+    name: AWS KMS keyring mutation testing
+    if: github.event_name != 'schedule' || github.repository_owner == 'aws'
+    runs-on: codebuild-CryptoToolsCI-linux-aws-encryption-sdk-javascript-${{ github.run_id }}-${{ github.run_attempt }}
+    permissions:
+      contents: read
+      # The resolve script reads this pull request's Test-Server-Override lines.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out the resolve script
+        uses: actions/checkout@v4
+        with:
+          repository: aws/aws-crypto-tools-commons
+          ref: main
+          sparse-checkout: .github/scripts
+          path: resolve
+
+      - name: Resolve the commons ref, Test-Server-Override lines included
+        id: refs
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BODY: ${{ github.event.pull_request.body }}
+          INPUT_COMMONS_REF: main
+          GH_TOKEN: ${{ github.token }}
+        run: resolve/.github/scripts/resolve-test-server-refs.sh resolve
+
+      - name: Check out the commons mutation tools
+        uses: actions/checkout@v4
+        with:
+          repository: aws/aws-crypto-tools-commons
+          ref: ${{ steps.refs.outputs.commons_ref }}
+          sparse-checkout: test-server-common/tools/mutation
+          path: commons
+
+      - name: Keep every mutant
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "SCOPE=full" >> "$GITHUB_ENV"
+          echo "MUTATE=true" >> "$GITHUB_ENV"
+
+      - name: Keep only the mutants on the lines this pull request changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          lines="$RUNNER_TEMP/lines.json"
+          python3 commons/test-server-common/tools/mutation/results.py changed-lines --repo . --base "$BASE" --out "$lines" \
+            --glob modules/kms-keyring/src/kms_keyring.ts \
+            --glob modules/kms-keyring/src/arn_parsing.ts \
+            --glob modules/kms-keyring/src/helpers.ts
+          echo "SCOPE=changed" >> "$GITHUB_ENV"
+          echo "LINES=$lines" >> "$GITHUB_ENV"
+          if [ "$(jq length "$lines")" = 0 ]; then
+            echo "This pull request changes none of the AWS KMS keyring's files." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "MUTATE=false" >> "$GITHUB_ENV"
+          else
+            echo "MUTATE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Node.js
+        if: env.MUTATE == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: env.MUTATE == 'true'
+        run: npm ci
+
+      - name: Build the kms-keyring module and the modules it uses
+        if: env.MUTATE == 'true'
+        run: npx tsc -b modules/kms-keyring/tsconfig.json
+
+      - name: Run the mutants
+        if: env.MUTATE == 'true'
+        working-directory: modules/kms-keyring
+        run: |
+          start=$SECONDS
+          npx stryker run
+          echo "MUTATION_SECONDS=$((SECONDS - start))" >> "$GITHUB_ENV"
+
+      - name: Write the mutation results
+        run: |
+          mkdir -p results
+          args=()
+          if [ -n "${LINES:-}" ]; then args+=(--lines "$LINES"); fi
+          python3 commons/test-server-common/tools/mutation/stryker.py convert \
+            modules/kms-keyring/reports/mutation/mutation.json --root modules/kms-keyring --out results/results.json \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --language javascript --library esdk \
+            --scope "$SCOPE" --seconds "${MUTATION_SECONDS:-0}" "${args[@]}"
+
+      - name: Report the mutants
+        if: github.event_name != 'pull_request'
+        run: python3 commons/test-server-common/tools/mutation/results.py check results/results.json
+
+      - name: Fail if a mutant on a changed line is not caught
+        if: github.event_name == 'pull_request'
+        run: python3 commons/test-server-common/tools/mutation/results.py check results/results.json --fail
+
+      - name: Upload the mutation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-results-esdk-javascript-aws-kms-keyring
+          path: results/results.json
+          if-no-files-found: error

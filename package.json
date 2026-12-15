@@ -96,6 +96,8 @@
     "@aws-sdk/credential-provider-node": "^3.362.0",
     "@aws-sdk/util-base64": "^3.374.0",
     "@jsdevtools/coverage-istanbul-loader": "^3.0.5",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/mocha-runner": "10.1.1",
     "@types/bn.js": "^5.2.0",
     "@types/chai": "^4.2.12",
     "@types/chai-as-promised": "^7.1.3",

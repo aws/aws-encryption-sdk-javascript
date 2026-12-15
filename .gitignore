@@ -23,6 +23,10 @@ package.json.decrypt
 .karma_output
 coverage
 
+# StrykerJS mutation testing
+.stryker-tmp
+**/reports/mutation
+
 # symlink to test vectors
 /modules/integration-node/fixtures
 /modules/integration-browser/fixtures
