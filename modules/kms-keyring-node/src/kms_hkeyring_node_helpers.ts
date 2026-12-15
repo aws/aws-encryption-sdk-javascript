@@ -254,16 +254,16 @@ export async function getBranchKeyMaterials(
   const put = (material: NodeBranchKeyMaterial) =>
     cmc.putBranchKeyMaterial(cacheEntryId, material, cacheLimitTtl)
 
-  const cacheEntry = lookUp()
-  if (cacheEntry) {
-    //= aws-encryption-sdk-specification/framework/aws-kms/aws-kms-hierarchical-keyring.md#ondecrypt
-    //# If a cache entry is found and the entry's TTL has not expired, the hierarchical keyring MUST use those branch key materials for key unwrapping.
+  //= aws-encryption-sdk-specification/framework/aws-kms/aws-kms-hierarchical-keyring.md#ondecrypt
+  //# If a cache entry is found and the entry's TTL has not expired, the hierarchical keyring MUST use those branch key materials for key unwrapping.
 
-    //= aws-encryption-sdk-specification/framework/aws-kms/aws-kms-hierarchical-keyring.md#onencrypt
-    //# If a cache entry is found and the entry's TTL has not expired, the hierarchical keyring MUST use those branch key materials for key wrapping.
-    return deepCopyBranchKeyMaterial(cacheEntry.response)
+  //= aws-encryption-sdk-specification/framework/aws-kms/aws-kms-hierarchical-keyring.md#onencrypt
+  //# If a cache entry is found and the entry's TTL has not expired, the hierarchical keyring MUST use those branch key materials for key wrapping.
+  const lookUpCopy = () => {
+    const cacheEntry = lookUp()
+    return cacheEntry && deepCopyBranchKeyMaterial(cacheEntry.response)
   }
-  return sharedFetch(cmc, cacheEntryId, fetch, put)
+  return sharedFetch(cmc, cacheEntryId, { lookUp: lookUpCopy, fetch, put })
 }
 
 //= aws-encryption-sdk-specification/framework/aws-kms/aws-kms-hierarchical-keyring.md#onencrypt

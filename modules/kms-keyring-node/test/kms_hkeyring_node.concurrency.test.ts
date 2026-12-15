@@ -156,16 +156,17 @@ describe('KmsHierarchicalKeyRingNode: concurrent cold-cache operations (#1691)',
 const CONCURRENT_OPERATIONS = 3000
 
 // A short grace interval, so the hang tests run in milliseconds.
-const FAST = { graceInterval: 40 }
+const FAST = { graceInterval: 40, inFlightTTL: 80 }
 const DEFAULT = { ...SHARED_FETCHES }
 
 const wait = async (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
 // A keystore stub where each request takes 5 ms.
-// `outcomes` decides each call in order: 'ok', 'fail', or 'hang'; later calls use the last one.
+// `outcomes` decides each call in order: 'ok', 'fail', 'hang',
+// or 'slow' (succeeds after graceInterval but before inFlightTTL); later calls use the last one.
 function slowKeyStore(
-  outcomes: ('ok' | 'fail' | 'hang')[] = ['ok']
+  outcomes: ('ok' | 'fail' | 'hang' | 'slow')[] = ['ok']
 ): Sinon.SinonStubbedInstance<BranchKeyStoreNode> {
   const material = new NodeBranchKeyMaterial(
     Buffer.alloc(32, 1),
@@ -178,6 +179,8 @@ function slowKeyStore(
   const fetch = async () => {
     const outcome = outcomes[Math.min(calls++, outcomes.length - 1)]
     if (outcome === 'hang') return new Promise<never>(() => undefined)
+    if (outcome === 'slow')
+      await wait((FAST.graceInterval + FAST.inFlightTTL) / 2)
     await wait(5)
     if (outcome === 'fail') throw new Error('keystore unavailable')
     return deepCopyBranchKeyMaterial(material)
@@ -372,6 +375,85 @@ describe('KmsHierarchicalKeyRingNode: shared keystore fetches (#1663)', () => {
       expect(result.branchKey()).to.deep.equal(Buffer.alloc(32, 7))
     }
     expect(deferreds).to.have.lengthOf(2)
+  })
+
+  it('callers waiting on a stuck fetch share a new fetch after inFlightTTL', async () => {
+    const keyStore = slowKeyStore(['hang', 'ok'])
+    const hkr = keyringFor(keyStore)
+
+    const [stuck, ...waiting] = startEncrypts(hkr, 5)
+    await Promise.all(waiting)
+
+    expect(keyStore.getActiveBranchKey.callCount).to.equal(2)
+    // Only the caller that made the stuck fetch is still waiting.
+    expect(await Promise.race([stuck, 'pending'])).to.equal('pending')
+  })
+
+  it('callers waiting on a slow fetch that is not stuck keep waiting for it', async () => {
+    const keyStore = slowKeyStore(['slow', 'ok'])
+    const hkr = keyringFor(keyStore)
+
+    await encryptConcurrently(hkr, 5)
+
+    expect(keyStore.getActiveBranchKey.callCount).to.equal(1)
+  })
+
+  it('callers on their second try keep waiting on a stuck fetch', async () => {
+    // The first fetch fails, the shared retry hangs, and a third fetch succeeds.
+    const keyStore = slowKeyStore(['fail', 'hang', 'ok'])
+    const hkr = keyringFor(keyStore)
+    const status = async (p: Promise<unknown>) =>
+      p.then(
+        () => 'ok',
+        () => 'rejected'
+      )
+
+    const secondTries = startEncrypts(hkr, 5).map(status)
+    // A caller on its first try joins the hanging retry.
+    await wait(10)
+    const [firstTry] = startEncrypts(hkr, 1).map(status)
+    await wait(2 * FAST.inFlightTTL)
+
+    // Only the first-try caller leaves the stuck retry, and its new fetch succeeds.
+    expect(await Promise.race([firstTry, 'pending'])).to.equal('ok')
+    expect(
+      await Promise.all(
+        secondTries.map(async (r) => Promise.race([r, 'pending']))
+      )
+    ).to.deep.equal(['rejected', 'pending', 'pending', 'pending', 'pending'])
+    expect(keyStore.getActiveBranchKey.callCount).to.equal(3)
+  })
+
+  it('callers leaving a stuck fetch use the cache if it has the entry by then', async () => {
+    let fetches = 0
+    const keyStore = {
+      getBranchKeyVersion: async () => {
+        fetches += 1
+        return new Promise<never>(() => undefined)
+      },
+    }
+    const cache = getLocalCryptographicMaterialsCache<NodeAlgorithmSuite>(100)
+    const get = async () =>
+      getBranchKeyMaterials(
+        hKeyringFor(keyStore),
+        cache,
+        BRANCH_KEY_ID_A,
+        'entry',
+        'version'
+      )
+
+    const [, ...waiting] = [get(), get(), get()]
+    // Another keyring that shares this cache fills the entry while the fetch is stuck.
+    cache.putBranchKeyMaterial(
+      'entry',
+      new NodeBranchKeyMaterial(Buffer.alloc(32, 7), BRANCH_KEY_ID_A, v4(), {}),
+      TTL * 1000
+    )
+
+    for (const result of await Promise.all(waiting)) {
+      expect(result.branchKey()).to.deep.equal(Buffer.alloc(32, 7))
+    }
+    expect(fetches).to.equal(1)
   })
 
   it('forgets a cache entry once its fetches settle', async () => {

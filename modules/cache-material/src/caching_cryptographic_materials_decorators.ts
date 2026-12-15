@@ -110,8 +110,8 @@ export function getEncryptionMaterials<S extends SupportedAlgorithmSuites>({
          */
         .getEncryptionMaterials({ suite, encryptionContext, commitmentPolicy })
 
-    // If the request this caller waited on fails, it tries once more, and a second failure throws.
-    // `retry` is false on that second try.
+    // If the request this caller waited on fails or is stuck, it tries once more.
+    // `retry` is false on that second try: a second failure throws, and a second stuck request is waited on.
     const getShared = async (
       retry: boolean
     ): Promise<EncryptionMaterial<S>> => {
@@ -131,11 +131,11 @@ export function getEncryptionMaterials<S extends SupportedAlgorithmSuites>({
         (b) => canJoin(this, b, plaintextLength)
       )
       if (joinable) {
-        const outcome = await joinBatch(joinable, plaintextLength)
+        const outcome = await joinBatch(joinable, plaintextLength, retry)
         if ('material' in outcome) return outcome.material
-        if ('error' in outcome) {
-          if (!retry) throw outcome.error
-          // The caller that made the failed request already removed it,
+        if ('error' in outcome && !retry) throw outcome.error
+        if ('error' in outcome || 'stuck' in outcome) {
+          // The failed request already removed itself, and a stuck one no longer takes new callers,
           // so the first waiting caller to get here starts a new request and the others wait on that one.
           return getShared(false)
         }
@@ -267,8 +267,8 @@ export function decryptMaterials<S extends SupportedAlgorithmSuites>({
       return material
     }
 
-    // If the request this caller waited on fails, it tries once more, and a second failure throws.
-    // `retry` is false on that second try.
+    // If the request this caller waited on fails or is stuck, it tries once more.
+    // `retry` is false on that second try: a second failure throws, and a second stuck request is waited on.
     const getShared = async (
       retry: boolean
     ): Promise<DecryptionMaterial<S>> => {
@@ -286,10 +286,10 @@ export function decryptMaterials<S extends SupportedAlgorithmSuites>({
         isRecent
       )
       if (joinable) {
-        const outcome = await joinBatch(joinable, 0)
+        const outcome = await joinBatch(joinable, 0, retry)
         if ('material' in outcome) return outcome.material
         if ('error' in outcome && !retry) throw outcome.error
-        // The caller that made the failed request already removed it,
+        // The failed request already removed itself, and a stuck one no longer takes new callers,
         // so the first waiting caller to get here starts a new request and the others wait on that one.
         return getShared(false)
       }
@@ -324,20 +324,37 @@ export function decryptMaterials<S extends SupportedAlgorithmSuites>({
 // One request to the backing materials manager, and the callers waiting on it.
 interface Batch<M> {
   startedAt: number
-  // Messages and bytes the data key will encrypt,
-  // counting the caller that made the request and every caller waiting on it.
-  // canJoin checks these against the limits before the data key exists.
+  // Messages and bytes counted against the data key before it exists:
+  // the caller that made the request and every caller that joined it.
+  // canJoin checks these against the limits.
   messages: number
   bytes: number
   requester: CachingMaterialsManager<any>
-  members: { plaintextLength: number; settle: (outcome: Outcome<M>) => void }[]
+  members: Member<M>[]
+  // Set once the request is older than inFlightTTL and treated as stuck.
+  expired: boolean
+  // Releases the callers that can stop waiting once the request expires.
+  timer?: ReturnType<typeof setTimeout>
+}
+
+interface Member<M> {
+  plaintextLength: number
+  // False on a caller's second try, so it waits however long the request takes,
+  // as it would on a request of its own.
+  canLeave: boolean
+  settle: (outcome: Outcome<M>) => void
 }
 
 // What a waiting caller gets back:
 // - the material
 // - the request's error
 // - `unshareable`, when the data key can't be used for other messages
-type Outcome<M> = { material: M } | { error: unknown } | { unshareable: true }
+// - `stuck`, when the request is still running after inFlightTTL
+type Outcome<M> =
+  | { material: M }
+  | { error: unknown }
+  | { unshareable: true }
+  | { stuck: true }
 
 function findBatch<M>(
   cache: CryptographicMaterialsCache<any>,
@@ -349,7 +366,10 @@ function findBatch<M>(
 }
 
 function isRecent(batch: Batch<any>) {
-  return Date.now() < batch.startedAt + SHARED_REQUESTS.graceInterval
+  return (
+    !batch.expired &&
+    Date.now() < batch.startedAt + SHARED_REQUESTS.graceInterval
+  )
 }
 
 /* The request may come from another caching materials manager that shares this cache.
@@ -394,6 +414,7 @@ function startBatch<M>(
     bytes: plaintextLength,
     requester,
     members: [],
+    expired: false,
   }
   batches.push(batch)
   return batch
@@ -404,6 +425,7 @@ function closeBatch<M>(
   cacheKey: string,
   batch: Batch<M>
 ) {
+  if (batch.timer !== undefined) clearTimeout(batch.timer)
   const byKey = batchesByCache.get(cache)
   const batches = byKey?.get(cacheKey)
   if (!byKey || !batches) return
@@ -417,13 +439,38 @@ function closeBatch<M>(
  */
 async function joinBatch<M>(
   batch: Batch<M>,
-  plaintextLength: number
+  plaintextLength: number,
+  canLeave: boolean
 ): Promise<Outcome<M>> {
   batch.messages += 1
   batch.bytes += plaintextLength
+  if (canLeave && batch.timer === undefined) {
+    batch.timer = setTimeout(
+      () => expireBatch(batch),
+      // Capped, so a wall clock that steps back can't stretch the wait.
+      Math.min(
+        SHARED_REQUESTS.inFlightTTL,
+        batch.startedAt + SHARED_REQUESTS.inFlightTTL - Date.now()
+      )
+    )
+    // Don't keep a Node.js process alive just to release waiting callers.
+    ;(batch.timer as any).unref?.()
+  }
   return new Promise<Outcome<M>>((settle) =>
-    batch.members.push({ plaintextLength, settle })
+    batch.members.push({ plaintextLength, canLeave, settle })
   )
+}
+
+/* A request still running after inFlightTTL is treated as stuck.
+ * Without this, every caller that joined it would wait as long as it does.
+ * The callers on their first try stop waiting and share a new request.
+ * If this request finishes later, the cached entry doesn't count their messages.
+ */
+function expireBatch<M>(batch: Batch<M>) {
+  batch.expired = true
+  const leaving = batch.members.filter((member) => member.canLeave)
+  batch.members = batch.members.filter((member) => !member.canLeave)
+  for (const member of leaving) member.settle({ stuck: true })
 }
 
 function settleMembers<M>(batch: Batch<M>, outcome: Outcome<M>) {

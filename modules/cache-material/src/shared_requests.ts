@@ -4,13 +4,17 @@
 import { CryptographicMaterialsCache } from './cryptographic_materials_cache'
 
 /* Concurrent cache misses for the same entry share one request to the backing materials manager.
- * If that request fails, its waiting callers share one retry,
- * so a failing backing materials manager gets one more call, not one per waiting caller.
+ * If that request fails, or is still running after inFlightTTL, the callers waiting on it share one retry,
+ * so a failing or stuck backing materials manager gets one more call from them, not one per caller.
  */
 
 export const SHARED_REQUESTS = {
-  // A request older than this may be stuck, so new callers don't join it.
+  // New callers don't join a request older than this; they start a new one.
   graceInterval: 1000, // milliseconds
+  // A request still running after this is treated as stuck:
+  // the callers waiting on it stop waiting and share a new request.
+  // Keep it at least graceInterval. The defaults match the MPL's StormTrackingCache.
+  inFlightTTL: 10000, // milliseconds
 }
 
 // Requests in progress, by cache and then by cache key.

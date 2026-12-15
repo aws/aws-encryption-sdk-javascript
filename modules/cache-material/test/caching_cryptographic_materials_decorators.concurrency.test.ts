@@ -50,13 +50,15 @@ const cacheKeyHelpers = buildCryptographicMaterialsCacheKeyHelpers(
 )
 
 // A short grace interval, so the hang tests run in milliseconds.
-const FAST = { graceInterval: 20 }
+const FAST = { graceInterval: 20, inFlightTTL: 40 }
 const DEFAULT = { ...SHARED_REQUESTS }
 
 // A backing materials manager that takes 5 ms per request and returns a new data key each time.
-// `outcomes` decides each call in order: 'ok', 'fail', or 'hang'; later calls use the last one.
+// `outcomes` decides each call in order: 'ok', 'fail', 'hang',
+// 'slow' (succeeds after graceInterval but before inFlightTTL),
+// or 'late' (succeeds after inFlightTTL); later calls use the last one.
 function slowBackingMaterialsManager({
-  outcomes = ['ok'] as ('ok' | 'fail' | 'hang')[],
+  outcomes = ['ok'] as ('ok' | 'fail' | 'hang' | 'slow' | 'late')[],
   materialSuite = suite,
 } = {}) {
   const calls = { encrypt: 0, decrypt: 0, active: 0, peak: 0 }
@@ -64,6 +66,14 @@ function slowBackingMaterialsManager({
   const respond = async () => {
     const outcome = outcomes[Math.min(n++, outcomes.length - 1)]
     if (outcome === 'hang') await new Promise<never>(() => undefined)
+    if (outcome === 'slow') {
+      await new Promise((resolve) =>
+        setTimeout(resolve, (FAST.graceInterval + FAST.inFlightTTL) / 2)
+      )
+    }
+    if (outcome === 'late') {
+      await new Promise((resolve) => setTimeout(resolve, 2 * FAST.inFlightTTL))
+    }
     calls.active += 1
     calls.peak = Math.max(calls.peak, calls.active)
     await new Promise((resolve) => setTimeout(resolve, 5))
@@ -364,6 +374,86 @@ describe('caching materials manager: concurrent cache misses', () => {
     await encryptConcurrently(cmm, times(3))
 
     expect(batchesByCache.get(cache)?.size).to.equal(0)
+  })
+
+  it('callers waiting on a stuck encrypt share a new request after inFlightTTL', async () => {
+    const backing = slowBackingMaterialsManager({ outcomes: ['hang', 'ok'] })
+    const cmm = cachingCMM(backing)
+
+    const [stuck, ...waiting] = startEncrypts(cmm, times(5))
+    const materials = await Promise.all(waiting)
+
+    expect(materials).to.have.lengthOf(4)
+    expect(usageByDataKey(materials, times(4))).to.have.lengthOf(1)
+    expect(backing.calls.encrypt).to.equal(2)
+    // Only the caller that made the stuck request is still waiting.
+    expect(await Promise.race([stuck, 'pending'])).to.equal('pending')
+  })
+
+  it('callers waiting on a stuck decrypt share a new request after inFlightTTL', async () => {
+    const backing = slowBackingMaterialsManager({ outcomes: ['hang', 'ok'] })
+    const cmm = cachingCMM(backing)
+
+    const [, ...waiting] = Array.from({ length: 5 }, async () =>
+      cmm.decryptMaterials(decryptRequest)
+    )
+    const materials = await Promise.all(waiting)
+
+    expect(materials).to.have.lengthOf(4)
+    expect(backing.calls.decrypt).to.equal(2)
+  })
+
+  it('callers waiting on a slow request that is not stuck keep waiting for it', async () => {
+    const backing = slowBackingMaterialsManager({ outcomes: ['slow', 'ok'] })
+    const cmm = cachingCMM(backing)
+
+    const materials = await encryptConcurrently(cmm, times(5))
+
+    expect(usageByDataKey(materials, times(5))).to.have.lengthOf(1)
+    expect(backing.calls.encrypt).to.equal(1)
+  })
+
+  it('callers on their second try keep waiting on a stuck request', async () => {
+    // The first request fails, the shared retry hangs, and a third request succeeds.
+    const backing = slowBackingMaterialsManager({
+      outcomes: ['fail', 'hang', 'ok'],
+    })
+    const cmm = cachingCMM(backing)
+    const status = async (p: Promise<unknown>) =>
+      p.then(
+        () => 'ok',
+        () => 'rejected'
+      )
+
+    const secondTries = startEncrypts(cmm, times(5)).map(status)
+    // A caller on its first try joins the hanging retry.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const [firstTry] = startEncrypts(cmm, times(1)).map(status)
+    await new Promise((resolve) => setTimeout(resolve, 2 * FAST.inFlightTTL))
+
+    // Only the first-try caller leaves the stuck retry, and its new request succeeds.
+    expect(await Promise.race([firstTry, 'pending'])).to.equal('ok')
+    expect(
+      await Promise.all(
+        secondTries.map(async (r) => Promise.race([r, 'pending']))
+      )
+    ).to.deep.equal(['rejected', 'pending', 'pending', 'pending', 'pending'])
+    expect(backing.calls.encrypt).to.equal(3)
+  })
+
+  it('a stuck request that finishes late does not count the callers that left it', async () => {
+    const backing = slowBackingMaterialsManager({ outcomes: ['late', 'ok'] })
+    const cmm = cachingCMM(backing, { maxMessagesEncrypted: 5 })
+
+    // Four callers leave the late request and share a second one.
+    const first = await encryptConcurrently(cmm, times(5))
+    expect(usageByDataKey(first, times(5))).to.have.lengthOf(2)
+    // The late data key is cached last, replacing the second one,
+    // and counts only the caller that requested it, so it can encrypt four more messages.
+    const materials = await encryptConcurrently(cmm, times(4))
+
+    expect(usageByDataKey(materials, times(4))).to.have.lengthOf(1)
+    expect(backing.calls.encrypt).to.equal(2)
   })
 
   describe('requests run in parallel when the response cannot serve another caller', () => {
