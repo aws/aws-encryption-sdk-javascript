@@ -34,7 +34,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Only a pull request reads Test-Server-Override lines.
+      # A push, the daily run and a manual run save caches that master's runs read,
+      # so they run commons main and no code from another branch.
       - name: Check out the resolve script
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
           repository: aws/aws-crypto-tools-commons
@@ -44,6 +48,7 @@ jobs:
 
       - name: Resolve the commons ref, Test-Server-Override lines included
         id: refs
+        if: github.event_name == 'pull_request'
         env:
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ github.sha }}
@@ -55,11 +60,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: resolve/.github/scripts/resolve-test-server-refs.sh resolve
 
-      - name: Check out the commons mutation tools
+      - name: Check out the commons mutation tools for this pull request
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
           repository: aws/aws-crypto-tools-commons
           ref: ${{ steps.refs.outputs.commons_ref }}
+          sparse-checkout: test-server-common/tools/mutation
+          path: commons
+
+      - name: Check out the commons mutation tools
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: aws/aws-crypto-tools-commons
+          ref: main
           sparse-checkout: test-server-common/tools/mutation
           path: commons
 
