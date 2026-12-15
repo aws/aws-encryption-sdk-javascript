@@ -48,7 +48,7 @@ jobs:
   # The cross-language TestServer run, from the shared commons workflow. This
   # checkout supplies the javascript server and library; every other server comes from
   # its configured branch. Only the pairs involving javascript run; the full matrix
-  # runs in commons. repo-pat reads the private aws-crypto-tools-rust clones.
+  # runs in commons.
   test-server:
     name: TestServer
     permissions:
@@ -60,5 +60,3 @@ jobs:
       focus: javascript
       checkout-languages: javascript
       runner: ubuntu-latest
-    secrets:
-      repo-pat: ${{ secrets.COMMONS_REPO_PAT }}
