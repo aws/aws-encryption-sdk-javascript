@@ -216,7 +216,8 @@ class Decoder {
   }
 
   private map(info: number): { [key: string]: CborValue } {
-    const result: { [key: string]: CborValue } = {}
+    // No prototype, so a `__proto__` key becomes an entry instead of setting the prototype.
+    const result: { [key: string]: CborValue } = Object.create(null)
     const entry = () => {
       const key = this.item()
       if (typeof key !== 'string') {
