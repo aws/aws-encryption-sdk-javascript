@@ -1,0 +1,10 @@
+{
+  "components": [
+    {
+      "component": "aws-kms-keyring",
+      "packages": "modules/kms-keyring",
+      "only": "modules/kms-keyring/src/kms_keyring.ts,modules/kms-keyring/src/arn_parsing.ts,modules/kms-keyring/src/helpers.ts",
+      "reasons": "mpl/test-server/config/mutation-reasons/aws-kms-keyring.json"
+    }
+  ]
+}

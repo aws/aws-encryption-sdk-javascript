@@ -14,6 +14,7 @@ import * as http from 'http'
 import { randomUUID } from 'crypto'
 import { buildClientBundle, EsdkClientBundle, OperationResult } from './bridge'
 import { CborValue, decode, encode } from './cbor'
+import { dumpCoverage, setMutant } from './control'
 import {
   ClientError,
   describeError,
@@ -33,6 +34,7 @@ import {
 const SMITHY_PROTOCOL = 'rpc-v2-cbor'
 const CBOR_CONTENT_TYPE = 'application/cbor'
 const OPERATION_PATH_PREFIX = '/service/ESDKTestServer/operation/'
+const CONTROL_PATH_PREFIX = '/control/'
 
 class ClientRegistry {
   private readonly clients = new Map<string, EsdkClientBundle>()
@@ -204,6 +206,29 @@ function readBody(req: http.IncomingMessage): Promise<Buffer> {
   })
 }
 
+function control(path: string, body: string, res: http.ServerResponse): void {
+  let status = 200
+  let message = ''
+  try {
+    if (path === '/control/mutant') {
+      setMutant(body)
+    } else if (path === '/control/coverage') {
+      if (!dumpCoverage(body)) {
+        status = 404
+        message = 'NODE_V8_COVERAGE is not set, so there is no coverage'
+      }
+    } else {
+      status = 404
+      message = `unknown control path: ${path}`
+    }
+  } catch (err) {
+    status = 500
+    message = describeError(err)
+  }
+  res.writeHead(status, { 'content-type': 'text/plain' })
+  res.end(message)
+}
+
 export function createServer(): http.Server {
   const registry = new ClientRegistry()
   return http.createServer((req, res) => {
@@ -223,6 +248,10 @@ async function handle(
   res: http.ServerResponse
 ): Promise<void> {
   const path = req.url ?? ''
+  if (req.method === 'POST' && path.startsWith(CONTROL_PATH_PREFIX)) {
+    control(path, (await readBody(req)).toString('utf8'), res)
+    return
+  }
   if (req.method !== 'POST' || !path.startsWith(OPERATION_PATH_PREFIX)) {
     sendError(
       res,

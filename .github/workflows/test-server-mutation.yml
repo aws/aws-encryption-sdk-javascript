@@ -1,0 +1,57 @@
+# Mutation testing of the components that .github/test-server-mutation.json
+# lists, against the commons ESDK test server Tests, for the dashboard's
+# Mutation testing page.
+#
+# Each component names the packages whose src/ is mutated and, in only, the
+# component's own files there. reasons, when set, is the commons file that
+# says why no test catches some mutants.
+# It only reports, so no pull request needs it to pass.
+name: Test server mutation testing
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+  # A scheduled run uses the workflow on the default branch, so a change to it runs once on its pull request.
+  pull_request:
+    paths:
+      - ".github/workflows/test-server-mutation.yml"
+      - ".github/test-server-mutation.json"
+      - "test-server/src/control.ts"
+
+permissions:
+  contents: read
+  # The Tests that call real KMS assume the ESDK test server's CI role through GitHub OIDC.
+  id-token: write
+  # The resolve script reads a pull request's Test-Server-Override lines.
+  pull-requests: read
+
+jobs:
+  components:
+    name: Read the components
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.read.outputs.components }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github
+
+      - name: List the components
+        id: read
+        run: echo "components=$(jq -c .components .github/test-server-mutation.json)" >> "$GITHUB_OUTPUT"
+
+  mutation:
+    name: javascript ${{ matrix.component }}
+    needs: components
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.components.outputs.components) }}
+    uses: aws/aws-crypto-tools-commons/.github/workflows/mutation-javascript-reusable.yml@lucmcdon/mpl-aws-kms-keyring
+    with:
+      component: ${{ matrix.component }}
+      packages: ${{ matrix.packages }}
+      only: ${{ matrix.only }}
+      reasons: ${{ matrix.reasons }}
+      aws-role-arn: arn:aws:iam::370957321024:role/esdk-test-server-ci-kms-role
