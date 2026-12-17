@@ -10,8 +10,9 @@
 /* The header, as Node.js lower-cases it. */
 export const TEST_SERVER_NOW_HEADER = 'test-server-now'
 
-/* The time of the latest request with the header, or 0 before the first one. */
-let nowMillis = 0
+/* How far the latest request's time is ahead of Date.now, in milliseconds.
+ * The server keeps this difference, not the time itself, so its clock keeps moving between requests. */
+let offsetMillis = 0
 
 /* Keep the time a request's header carries. A missing or unreadable header changes nothing. */
 export function storeTestServerNow(
@@ -20,12 +21,11 @@ export function storeTestServerNow(
   const value = Array.isArray(header) ? header[0] : header
   const millis = Number(value)
   if (value !== undefined && Number.isSafeInteger(millis) && millis > 0) {
-    nowMillis = millis
+    offsetMillis = millis - Date.now()
   }
 }
 
-/* The clock of every cache the server makes: the latest request's time,
- * or the system time before any request had one. */
+/* The clock of every cache the server makes: Date.now plus how far the latest request's time was ahead of it. */
 export function testServerNow(): number {
-  return nowMillis === 0 ? Date.now() : nowMillis
+  return Date.now() + offsetMillis
 }
