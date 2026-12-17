@@ -174,6 +174,11 @@ export function getEncryptionMaterials<S extends SupportedAlgorithmSuites>({
         // So no one is waiting; return the data key without caching it.
         if (this._cacheEntryHasExceededLimits(used)) return material
 
+        // Clone for every caller before caching.
+        // Reading the entry back below can find it past maxAge and evict it,
+        // and eviction zeroes this data key, so a later clone would throw.
+        const clones = batch.members.map(() => cloneResponse(material))
+        const mine = cloneResponse(material)
         this._cache.putEncryptionMaterial(
           cacheKey,
           material,
@@ -185,10 +190,10 @@ export function getEncryptionMaterials<S extends SupportedAlgorithmSuites>({
         for (const member of batch.members) {
           this._cache.getEncryptionMaterial(cacheKey, member.plaintextLength)
         }
-        for (const member of batch.members) {
-          member.settle({ material: cloneResponse(material) })
-        }
-        return cloneResponse(material)
+        batch.members.forEach((member, i) =>
+          member.settle({ material: clones[i] })
+        )
+        return mine
       } catch (error) {
         release = { error }
         throw error

@@ -267,6 +267,27 @@ describe('caching materials manager: concurrent cache misses', () => {
     expect(backing.calls.encrypt).to.equal(1)
   })
 
+  it('serves every waiting caller when counting their messages evicts the entry', async () => {
+    const backing = slowBackingMaterialsManager()
+    const cache = getLocalCryptographicMaterialsCache(100)
+    // A cache that evicts an entry, zeroing its data key, the first time it is read back,
+    // as it does when the entry is past maxAge.
+    const expiringCache = {
+      ...cache,
+      getEncryptionMaterial(key: string, plaintextLength: number) {
+        const entry = cache.getEncryptionMaterial(key, plaintextLength)
+        cache.del(key)
+        return entry
+      },
+    }
+    const cmm = cachingCMM(backing, { cache: expiringCache })
+
+    const materials = await encryptConcurrently(cmm, times(10))
+
+    expect(usageByDataKey(materials, times(10))).to.have.lengthOf(1)
+    expect(backing.calls.encrypt).to.equal(1)
+  })
+
   it('waiting callers share one retry when the shared request fails', async () => {
     const backing = slowBackingMaterialsManager({ outcomes: ['fail', 'ok'] })
     const cmm = cachingCMM(backing)
