@@ -264,14 +264,6 @@ export function decryptMaterials<S extends SupportedAlgorithmSuites>({
       this._partition,
       request
     )
-    const fetchAndCache = async () => {
-      const material = await this._backingMaterialsManager.decryptMaterials(
-        request
-      )
-      this._cache.putDecryptionMaterial(cacheKey, material, this._maxAge)
-      return material
-    }
-
     // If the request this caller waited on fails or is stuck, it tries once more.
     // `retry` is false on that second try: a second failure throws, and a second stuck request is waited on.
     const getShared = async (
@@ -307,11 +299,18 @@ export function decryptMaterials<S extends SupportedAlgorithmSuites>({
       )
       let release: Outcome<DecryptionMaterial<S>> = { unshareable: true }
       try {
-        const material = await fetchAndCache()
-        for (const member of batch.members) {
-          member.settle({ material: cloneResponse(material) })
-        }
-        return cloneResponse(material)
+        const material = await this._backingMaterialsManager.decryptMaterials(
+          request
+        )
+        // Clone for every caller before caching, with no await in between.
+        // Once cached, another put can evict the entry, and eviction zeroes this data key.
+        const clones = batch.members.map(() => cloneResponse(material))
+        const mine = cloneResponse(material)
+        this._cache.putDecryptionMaterial(cacheKey, material, this._maxAge)
+        batch.members.forEach((member, i) =>
+          member.settle({ material: clones[i] })
+        )
+        return mine
       } catch (error) {
         release = { error }
         throw error

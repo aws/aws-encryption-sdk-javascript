@@ -288,6 +288,38 @@ describe('caching materials manager: concurrent cache misses', () => {
     expect(backing.calls.encrypt).to.equal(1)
   })
 
+  it('serves a shared decrypt when another put evicts its entry before callers resume', async () => {
+    // Both backing requests finish in the same tick, so the second put runs
+    // before the first request's callers get their copies.
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const backing = {
+      async decryptMaterials() {
+        await gate
+        return new NodeDecryptionMaterial(suite, {}).setUnencryptedDataKey(
+          randomBytes(16),
+          { ...trace, flags: KeyringTraceFlag.WRAPPING_KEY_DECRYPTED_DATA_KEY }
+        )
+      },
+    }
+    // A cache with room for one entry, so the second put evicts the first and zeroes its data key.
+    const cmm = cachingCMM(backing, {
+      cache: getLocalCryptographicMaterialsCache(1),
+    })
+
+    const decrypts = [{ a: '1' }, { a: '2' }].flatMap((encryptionContext) =>
+      Array.from({ length: 2 }, async () =>
+        cmm.decryptMaterials({ ...decryptRequest, encryptionContext })
+      )
+    )
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    release()
+
+    for (const material of await Promise.all(decrypts)) {
+      expect(material.hasUnencryptedDataKey).to.equal(true)
+    }
+  })
+
   it('waiting callers share one retry when the shared request fails', async () => {
     const backing = slowBackingMaterialsManager({ outcomes: ['fail', 'ok'] })
     const cmm = cachingCMM(backing)
