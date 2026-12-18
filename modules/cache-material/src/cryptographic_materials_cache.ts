@@ -46,7 +46,7 @@ export interface CryptographicMaterialsCache<
   /* The cache's clock, in epoch milliseconds.
    * The caching materials managers and the hierarchical keyring read it
    * to decide when an entry is too old to use.
-   * A cache without one uses Date.now.
+   * Without one, readers use Date.now.
    */
   now?(): number
 }

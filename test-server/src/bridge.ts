@@ -282,12 +282,6 @@ function buildKeyring(keyring: KeyringConfig): KeyringNode {
         branchKeyId: cfg.branchKeyId,
         keyStore,
         cacheLimitTtl: cfg.ttlSeconds,
-        // The keyring's default cache size, on the test's clock.
-        cache: getLocalCryptographicMaterialsCache(
-          1000,
-          1000 * 60,
-          testServerNow
-        ),
       })
     }
     case 'Multi': {
