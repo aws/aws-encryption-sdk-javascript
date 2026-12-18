@@ -481,3 +481,36 @@ describe('client construction', () => {
     )
   })
 })
+
+function control(path: string, body: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, method: 'POST', path },
+      (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      }
+    )
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+describe('control endpoints', () => {
+  const mutant = () =>
+    (globalThis as { __testserverMutant?: number }).__testserverMutant
+
+  after(() => control('/control/mutant', '0'))
+
+  it('/control/mutant turns the named mutant on', async () => {
+    expect(await control('/control/mutant', '7')).to.equal(200)
+    expect(mutant()).to.equal(7)
+    expect(await control('/control/mutant', 'seven')).to.equal(500)
+    expect(mutant()).to.equal(7)
+  })
+
+  it('/control/coverage answers 404 when Node gathers no coverage', async function () {
+    if (process.env.NODE_V8_COVERAGE) this.skip()
+    expect(await control('/control/coverage', '/tmp/unused')).to.equal(404)
+  })
+})
