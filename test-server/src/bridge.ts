@@ -33,6 +33,7 @@ import {
 } from '@aws-crypto/client-node'
 import { constants } from 'crypto'
 import { Readable } from 'stream'
+import { testServerNow } from './clock'
 import { ClientError, ServerError } from './errors'
 import {
   AwsKmsDiscoveryKeyringConfig,
@@ -295,6 +296,25 @@ function buildKeyring(keyring: KeyringConfig): KeyringNode {
   }
 }
 
+type MaterialsCache = ReturnType<typeof getLocalCryptographicMaterialsCache>
+
+/* A caching CMM's own cache, on the test's clock. */
+function newCache(): MaterialsCache {
+  return getLocalCryptographicMaterialsCache(100, 1000 * 60, testServerNow)
+}
+
+/* Caches by sharedCacheName: every client that names one uses the same cache. */
+const sharedCaches = new Map<string, MaterialsCache>()
+
+function sharedCache(name: string): MaterialsCache {
+  let cache = sharedCaches.get(name)
+  if (!cache) {
+    cache = newCache()
+    sharedCaches.set(name, cache)
+  }
+  return cache
+}
+
 function buildCmm(
   cmm: CmmConfig,
   instrumentation: Instrumentation
@@ -314,7 +334,9 @@ function buildCmm(
           buildCmm(cfg.underlyingCMM, instrumentation),
           instrumentation.counts
         ),
-        cache: getLocalCryptographicMaterialsCache(100),
+        cache: cfg.sharedCacheName
+          ? sharedCache(cfg.sharedCacheName)
+          : newCache(),
         maxAge: cfg.cacheLimitTtlSeconds * 1000,
         partition: cfg.partitionId,
         maxBytesEncrypted: cfg.limitBytes,

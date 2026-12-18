@@ -24,6 +24,7 @@ import {
 } from '@aws-crypto/material-management'
 import {
   BranchKeyMaterialEntry,
+  cacheNow,
   CryptographicMaterialsCache,
   getLocalCryptographicMaterialsCache,
 } from '@aws-crypto/cache-material'
@@ -360,7 +361,7 @@ export class KmsHierarchicalKeyRingNode
     //# `time.now() - cacheEntryCreationTime <= ttlSeconds` is true and
     //# valid for TTL of the Hierarchical Keyring getting the cache entry.
 
-    const age = Date.now() - now
+    const age = cacheNow(this._cmc) - now
     return age > this.cacheLimitTtl
   }
 

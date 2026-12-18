@@ -14,6 +14,7 @@ import * as http from 'http'
 import { randomUUID } from 'crypto'
 import { buildClientBundle, EsdkClientBundle, OperationResult } from './bridge'
 import { CborValue, decode, encode } from './cbor'
+import { storeTestServerNow, TEST_SERVER_NOW_HEADER } from './clock'
 import {
   ClientError,
   describeError,
@@ -248,6 +249,7 @@ async function handle(
     return
   }
   const operation = path.slice(OPERATION_PATH_PREFIX.length)
+  storeTestServerNow(req.headers[TEST_SERVER_NOW_HEADER])
 
   try {
     const body = await readBody(req)

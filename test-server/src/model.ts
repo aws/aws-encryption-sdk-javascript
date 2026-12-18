@@ -92,6 +92,7 @@ export interface CachingCmmConfig {
   partitionId?: string
   limitBytes?: number
   limitMessages?: number
+  sharedCacheName?: string
 }
 
 /* Tagged union via optional members: exactly one variant set at runtime. */

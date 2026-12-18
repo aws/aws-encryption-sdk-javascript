@@ -160,6 +160,27 @@ describe('cacheEntryHasExceededLimits', () => {
     expect(test.cacheEntryHasExceededLimits(entry)).to.equal(true)
   })
 
+  it('reads the age of an entry from the clock of the cache', () => {
+    let time = 5000
+    const clocked = {} as any
+    decorateProperties(clocked, {
+      cache: { now: () => time } as any,
+      backingMaterialsManager: 'backingMaterialsManager' as any,
+      maxAge,
+      partition: 'something',
+      maxBytesEncrypted,
+      maxMessagesEncrypted,
+      commitmentPolicy: CommitmentPolicy.FORBID_ENCRYPT_ALLOW_DECRYPT,
+    } as any)
+    clocked.cacheEntryHasExceededLimits = cacheEntryHasExceededLimits()
+    const entry = { now: 5000, messagesEncrypted: 0, bytesEncrypted: 0 } as any
+
+    time = 5000 + maxAge
+    expect(clocked.cacheEntryHasExceededLimits(entry)).to.equal(false)
+    time = 5000 + maxAge + 1
+    expect(clocked.cacheEntryHasExceededLimits(entry)).to.equal(true)
+  })
+
   it('entry exceeds maxBytesEncrypted', () => {
     const entry = {
       // Time is in the past, so I have to subtract.

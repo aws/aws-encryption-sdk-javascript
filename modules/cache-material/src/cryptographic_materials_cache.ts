@@ -42,6 +42,13 @@ export interface CryptographicMaterialsCache<
   getBranchKeyMaterial(key: string): BranchKeyMaterialEntry | false
 
   del(key: string): void
+
+  /* The cache's clock, in epoch milliseconds.
+   * The caching materials managers and the hierarchical keyring read it
+   * to decide when an entry is too old to use.
+   * Without one, readers use Date.now.
+   */
+  now?(): number
 }
 
 export interface Entry<S extends SupportedAlgorithmSuites> {

@@ -126,7 +126,7 @@ export function getEncryptionMaterials<S extends SupportedAlgorithmSuites>({
      */
     const testEntry = {
       response: material,
-      now: Date.now(),
+      now: cacheNow(this._cache),
       messagesEncrypted: 1,
       bytesEncrypted: plaintextLength,
     }
@@ -193,13 +193,20 @@ export function cacheEntryHasExceededLimits<
     this: CachingMaterialsManager<S>,
     { now, messagesEncrypted, bytesEncrypted }: Entry<S>
   ): boolean {
-    const age = Date.now() - now
+    const age = cacheNow(this._cache) - now
     return (
       age > this._maxAge ||
       messagesEncrypted > this._maxMessagesEncrypted ||
       bytesEncrypted > this._maxBytesEncrypted
     )
   }
+}
+
+/* The time by the cache's clock, so that an entry's age and its creation time come from the same clock. */
+export function cacheNow<S extends SupportedAlgorithmSuites>(
+  cache: CryptographicMaterialsCache<S>
+): number {
+  return cache.now ? cache.now() : Date.now()
 }
 
 /**

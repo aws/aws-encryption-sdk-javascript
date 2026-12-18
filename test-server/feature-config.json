@@ -11,7 +11,9 @@
     "aws-kms-mrk",
     "aws-kms-mrk-multi",
     "aws-kms-mrk-discovery",
-    "caching"
+    "caching",
+    "caching-stateful",
+    "test-clock"
   ],
   "unsupportedFeatures": [
     "raw-ecdh",
