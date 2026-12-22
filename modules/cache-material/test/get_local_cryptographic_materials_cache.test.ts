@@ -84,6 +84,29 @@ describe('getLocalCryptographicMaterialsCache', () => {
     expect(Object.isFrozen(test.response)).to.equal(true)
   })
 
+  it('stamps each entry with the time from its clock', () => {
+    let time = 1000
+    const clocked = getLocalCryptographicMaterialsCache(
+      10,
+      1000 * 60,
+      () => time
+    )
+    clocked.putEncryptionMaterial('encrypt', encryptionMaterial as any, 1)
+    time = 2000
+    clocked.putDecryptionMaterial('decrypt', decryptionMaterial as any)
+    time = 3000
+    clocked.putBranchKeyMaterial('branch key', branchKeyMaterial)
+
+    const encrypt = clocked.getEncryptionMaterial('encrypt', 1)
+    const decrypt = clocked.getDecryptionMaterial('decrypt')
+    const branchKey = clocked.getBranchKeyMaterial('branch key')
+    if (!encrypt || !decrypt || !branchKey) throw new Error('never')
+    expect(encrypt.now).to.equal(1000)
+    expect(decrypt.now).to.equal(2000)
+    expect(branchKey.now).to.equal(3000)
+    expect(clocked.now && clocked.now()).to.equal(3000)
+  })
+
   it('Precondition: putEncryptionMaterial plaintextLength can not be negative.', () => {
     const response: any = encryptionMaterial
     const u: any = undefined

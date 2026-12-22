@@ -31,7 +31,12 @@ export function getLocalCryptographicMaterialsCache<
   S extends SupportedAlgorithmSuites
 >(
   capacity: number,
-  proactiveFrequency: number = 1000 * 60
+  proactiveFrequency: number = 1000 * 60,
+  /* The clock that each entry's creation time comes from,
+   * in epoch milliseconds.
+   * A test can pass a clock it moves, instead of waiting.
+   */
+  now: () => number = Date.now
 ): CryptographicMaterialsCache<S> {
   const cache = new LRU<string, LocalCmcEntry<S>>({
     max: capacity,
@@ -86,7 +91,7 @@ export function getLocalCryptographicMaterialsCache<
         response: material,
         bytesEncrypted: plaintextLength,
         messagesEncrypted: 1,
-        now: Date.now(),
+        now: now(),
       })
 
       cache.set(key, entry, maxAge)
@@ -105,7 +110,7 @@ export function getLocalCryptographicMaterialsCache<
         response: material,
         bytesEncrypted: 0,
         messagesEncrypted: 0,
-        now: Date.now(),
+        now: now(),
       })
 
       cache.set(key, entry, maxAge)
@@ -121,7 +126,7 @@ export function getLocalCryptographicMaterialsCache<
 
       const entry = Object.seal({
         response: material,
-        now: Date.now(),
+        now: now(),
       })
 
       cache.set(key, entry, maxAge)
@@ -167,6 +172,8 @@ export function getLocalCryptographicMaterialsCache<
     del(key: string) {
       cache.del(key)
     },
+
+    now,
   }
 
   function mayEvictTail() {
